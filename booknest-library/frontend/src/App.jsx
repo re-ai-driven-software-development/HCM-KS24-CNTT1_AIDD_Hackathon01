@@ -79,7 +79,8 @@ export default function App() {
   const [form, setForm] = useState(INITIAL_FORM);
   const [filters, setFilters] = useState({ status: "", keyword: "", memberId: "" });
   const [banner, setBanner] = useState(null);
-  const [renewDaysMap, setRenewDaysMap] = useState({});
+  const [renewModal, setRenewModal] = useState(null);
+  const [renewDays, setRenewDays] = useState("");
   const [historyPanel, setHistoryPanel] = useState(null);
   const keywordDebounceRef = useRef(null);
 
@@ -94,6 +95,21 @@ export default function App() {
     }, 4500);
     return () => clearTimeout(timer);
   }, [banner?.id]);
+
+  useEffect(() => {
+    if (!renewModal && !historyPanel) return undefined;
+    function handleKeyDown(event) {
+      if (event.key === "Escape") {
+        if (renewModal) {
+          setRenewModal(null);
+        } else if (historyPanel) {
+          setHistoryPanel(null);
+        }
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [renewModal, historyPanel]);
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -144,8 +160,15 @@ export default function App() {
     }
   }
 
-  async function handleRenew(loan) {
-    const rawValue = (renewDaysMap[loan.id] ?? "").trim();
+  function openRenewModal(loan) {
+    setRenewModal(loan);
+    setRenewDays("");
+  }
+
+  async function handleSubmitRenew(event) {
+    event.preventDefault();
+    if (!renewModal) return;
+    const rawValue = renewDays.trim();
     if (!/^\d+$/.test(rawValue)) {
       showBanner("err", "Số ngày gia hạn phải là số nguyên từ 1 đến 7.");
       return;
@@ -156,16 +179,14 @@ export default function App() {
       return;
     }
     try {
-      const data = await renewLoan(loan.id, extraDays);
+      const data = await renewLoan(renewModal.id, extraDays);
       const fineText = data.fine > 0 ? `, phạt trễ ${money(data.fine)}` : ", không phát sinh phạt";
       showBanner(
         "ok",
         `Đã gia hạn phiếu #${data.loan.id} thêm ${extraDays} ngày, hạn mới ${formatDate(data.loan.dueDate)}${fineText}`
       );
-      setRenewDaysMap((prev) => ({ ...prev, [loan.id]: "" }));
-      if (historyPanel?.loanId === loan.id) {
-        setHistoryPanel((prev) => (prev ? { ...prev, history: data.history } : prev));
-      }
+      setRenewModal(null);
+      setRenewDays("");
       await refreshList();
     } catch (err) {
       showBanner("err", translateError(err.message));
@@ -280,7 +301,7 @@ export default function App() {
                 <th className="nowrap">Gia hạn</th>
                 <th className="nowrap">Phạt</th>
                 <th className="nowrap">Trạng thái</th>
-                <th className="nowrap">Thao tác</th>
+                <th className="nowrap text-right">Thao tác</th>
               </tr>
             </thead>
             <tbody>
@@ -302,24 +323,9 @@ export default function App() {
                         </button>
                       )}
                       {loan.status === "BORROWED" && (
-                        <>
-                          <input
-                            type="number"
-                            min="1"
-                            max="7"
-                            step="1"
-                            className="renew-input"
-                            placeholder="1-7"
-                            aria-label={`Số ngày gia hạn cho phiếu #${loan.id}`}
-                            value={renewDaysMap[loan.id] ?? ""}
-                            onChange={(e) =>
-                              setRenewDaysMap((prev) => ({ ...prev, [loan.id]: e.target.value }))
-                            }
-                          />
-                          <button type="button" className="btn-sm" onClick={() => handleRenew(loan)}>
-                            Gia hạn
-                          </button>
-                        </>
+                        <button type="button" className="btn-sm" onClick={() => openRenewModal(loan)}>
+                          Gia hạn
+                        </button>
                       )}
                       <button
                         type="button"
@@ -337,53 +343,119 @@ export default function App() {
         </div>
       </div>
 
-      {historyPanel && (
-        <div className="card">
-          <div className="history-header">
-            <div>
-              <h3>Lịch sử gia hạn — Phiếu #{historyPanel.loanId}</h3>
-              <div className="muted">
-                {historyPanel.bookTitle} · {historyPanel.memberName}
+      {renewModal && (
+        <div
+          className="modal-overlay"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setRenewModal(null);
+          }}
+        >
+          <div className="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="renew-modal-title">
+            <div className="modal-header">
+              <div>
+                <h3 id="renew-modal-title">Gia hạn phiếu #{renewModal.id}</h3>
+              </div>
+              <button
+                type="button"
+                className="modal-close"
+                aria-label="Đóng"
+                onClick={() => setRenewModal(null)}
+              >
+                ×
+              </button>
+            </div>
+            <div className="modal-info">
+              <div><strong>Sách:</strong> {renewModal.book?.title}</div>
+              <div><strong>Thành viên:</strong> {renewModal.member?.fullName}</div>
+              <div><strong>Hạn trả hiện tại:</strong> {formatDate(renewModal.dueDate)}</div>
+              <div>
+                <strong>Đã gia hạn:</strong> {renewModal.renewalCount}/2 lần · {renewModal.renewedDays} ngày
               </div>
             </div>
-            <button
-              type="button"
-              className="btn-sm secondary"
-              onClick={() => setHistoryPanel(null)}
-            >
-              Đóng
-            </button>
+            <form noValidate onSubmit={handleSubmitRenew}>
+              <label className="modal-field">
+                Số ngày gia hạn (1–7)
+                <input
+                  type="number"
+                  min="1"
+                  max="7"
+                  step="1"
+                  autoFocus
+                  placeholder="Nhập từ 1 đến 7"
+                  value={renewDays}
+                  onChange={(e) => setRenewDays(e.target.value)}
+                />
+              </label>
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setRenewModal(null)}
+                >
+                  Huỷ
+                </button>
+                <button type="submit">Xác nhận gia hạn</button>
+              </div>
+            </form>
           </div>
-          {historyPanel.history.length === 0 ? (
-            <p className="muted">Chưa có lịch sử gia hạn được ghi nhận cho phiếu này.</p>
-          ) : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th className="nowrap">Lần</th>
-                    <th className="nowrap">Ngày thực hiện</th>
-                    <th className="nowrap">Hạn trả cũ</th>
-                    <th className="nowrap">Hạn trả mới</th>
-                    <th className="nowrap">Số ngày thêm</th>
-                    <th className="nowrap">Phạt</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {historyPanel.history.map((item, idx) => (
-                    <tr key={item.id}>
-                      <td className="nowrap">{idx + 1}</td>
-                      <td className="nowrap">{formatDate(item.renewedDate)}</td>
-                      <td className="nowrap">{formatDate(item.oldDueDate)}</td>
-                      <td className="nowrap">{formatDate(item.newDueDate)}</td>
-                      <td className="nowrap">+{item.extraDays} ngày</td>
-                      <td className="nowrap">{money(item.fine)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+        </div>
+      )}
+
+      {historyPanel && (
+        <div
+          className="modal-overlay"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setHistoryPanel(null);
+          }}
+        >
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="history-modal-title">
+            <div className="modal-header">
+              <div>
+                <h3 id="history-modal-title">Lịch sử gia hạn — Phiếu #{historyPanel.loanId}</h3>
+                <div className="muted">
+                  {historyPanel.bookTitle} · {historyPanel.memberName}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="modal-close"
+                aria-label="Đóng"
+                onClick={() => setHistoryPanel(null)}
+              >
+                ×
+              </button>
             </div>
-          )}
+            {historyPanel.history.length === 0 ? (
+              <p className="muted">Chưa có lịch sử gia hạn được ghi nhận cho phiếu này.</p>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th className="nowrap">Lần</th>
+                      <th className="nowrap">Ngày thực hiện</th>
+                      <th className="nowrap">Hạn trả cũ</th>
+                      <th className="nowrap">Hạn trả mới</th>
+                      <th className="nowrap">Số ngày thêm</th>
+                      <th className="nowrap">Phạt</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {historyPanel.history.map((item, idx) => (
+                      <tr key={item.id}>
+                        <td className="nowrap">{idx + 1}</td>
+                        <td className="nowrap">{formatDate(item.renewedDate)}</td>
+                        <td className="nowrap">{formatDate(item.oldDueDate)}</td>
+                        <td className="nowrap">{formatDate(item.newDueDate)}</td>
+                        <td className="nowrap">+{item.extraDays} ngày</td>
+                        <td className="nowrap">{money(item.fine)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>
