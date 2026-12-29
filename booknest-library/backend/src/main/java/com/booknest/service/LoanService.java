@@ -1,6 +1,7 @@
 package com.booknest.service;
 
 import com.booknest.dto.CreateLoanRequest;
+import com.booknest.dto.MemberReportRow;
 import com.booknest.exception.ApiException;
 import com.booknest.model.Book;
 import com.booknest.model.Loan;
@@ -13,11 +14,14 @@ import com.booknest.repository.MemberRepository;
 import com.booknest.repository.RenewalHistoryRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -33,6 +37,14 @@ public class LoanService {
   public static final int MAX_RENEWED_DAYS_PER_MEMBER = 10;
   public static final int MIN_EXTRA_DAYS = 1;
   public static final int MAX_EXTRA_DAYS = 7;
+  public static final String CONDITION_GOOD = "GOOD";
+  public static final String CONDITION_MINOR_DAMAGE = "MINOR_DAMAGE";
+  public static final int ON_TIME_POINTS_BONUS = 10;
+  public static final int LATE_POINTS_PENALTY = 10;
+  public static final int POINTS_PENALTY_OVERDUE_THRESHOLD = 4;
+  public static final int MINOR_DAMAGE_FEE_PERCENT = 20;
+  private static final DateTimeFormatter STRICT_DATE_FORMATTER =
+      DateTimeFormatter.ofPattern("uuuu-MM-dd").withResolverStyle(ResolverStyle.STRICT);
   private static final List<LoanStatus> ACTIVE_STATUSES = List.of(LoanStatus.RESERVED, LoanStatus.BORROWED);
 
   private final LoanRepository loanRepository;
@@ -63,7 +75,7 @@ public class LoanService {
       throw new ApiException(HttpStatus.BAD_REQUEST, fieldName + " must be a valid YYYY-MM-DD date");
     }
     try {
-      return LocalDate.parse(rawDate);
+      return LocalDate.parse(rawDate, STRICT_DATE_FORMATTER);
     } catch (DateTimeParseException ex) {
       throw new ApiException(HttpStatus.BAD_REQUEST, fieldName + " is not a valid calendar date");
     }
@@ -229,6 +241,112 @@ public class LoanService {
     }
     List<RenewalHistory> history = renewalHistoryRepository.findByLoanIdOrderByIdAsc(loanId);
     return Map.of("loanId", loanId, "history", history);
+  }
+
+  private String parseReturnCondition(JsonNode body) {
+    if (body == null) {
+      return CONDITION_GOOD;
+    }
+    if (!body.isObject()) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid JSON payload");
+    }
+    if (!body.has("condition") || body.get("condition").isNull()) {
+      return CONDITION_GOOD;
+    }
+    JsonNode node = body.get("condition");
+    if (!node.isTextual()) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "condition must be GOOD or MINOR_DAMAGE");
+    }
+    String condition = node.asText();
+    if (!CONDITION_GOOD.equals(condition) && !CONDITION_MINOR_DAMAGE.equals(condition)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "condition must be GOOD or MINOR_DAMAGE");
+    }
+    return condition;
+  }
+
+  @Transactional
+  public Loan returnLoan(Long loanId, JsonNode body) {
+    String condition = parseReturnCondition(body);
+    Loan loan = loanRepository.findById(loanId)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Loan not found"));
+    if (loan.getStatus() != LoanStatus.BORROWED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only BORROWED loans can be returned");
+    }
+
+    LocalDate today = getToday();
+    long overdueDays = Math.max(0L, ChronoUnit.DAYS.between(loan.getDueDate(), today));
+    int lateFine = calculateLateFine(loan, today);
+
+    int damageFee = 0;
+    int pointsDelta;
+    if (CONDITION_MINOR_DAMAGE.equals(condition)) {
+      damageFee = (int) ((((long) loan.getBook().getPrice() * MINOR_DAMAGE_FEE_PERCENT) / 100L) / 1000L * 1000L);
+      pointsDelta = overdueDays >= POINTS_PENALTY_OVERDUE_THRESHOLD ? -LATE_POINTS_PENALTY : 0;
+    } else {
+      if (overdueDays == 0) {
+        pointsDelta = ON_TIME_POINTS_BONUS;
+      } else if (overdueDays >= POINTS_PENALTY_OVERDUE_THRESHOLD) {
+        pointsDelta = -LATE_POINTS_PENALTY;
+      } else {
+        pointsDelta = 0;
+      }
+    }
+
+    Member member = loan.getMember();
+    int currentPoints = member.getPoints();
+    int newPoints = Math.max(0, currentPoints + pointsDelta);
+    int actualPointsChange = newPoints - currentPoints;
+    member.setPoints(newPoints);
+    memberRepository.save(member);
+
+    loan.setLateFine(lateFine);
+    loan.setDamageFee(damageFee);
+    loan.setPointsChange(actualPointsChange);
+    loan.setReturnCondition(condition);
+    loan.setReturnedDate(today);
+    loan.setStatus(LoanStatus.RETURNED);
+    return loanRepository.save(loan);
+  }
+
+  public Map<String, Object> getMemberReport(String fromRaw, String toRaw) {
+    LocalDate fromDate = parseStrictDate(fromRaw, "from");
+    LocalDate toDate = parseStrictDate(toRaw, "to");
+    if (fromDate.isAfter(toDate)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "from date must not be after to date");
+    }
+
+    List<Loan> returnedLoans =
+        loanRepository.findByStatusAndReturnedDateBetween(LoanStatus.RETURNED, fromDate, toDate);
+    Map<Long, ReportAccumulator> grouped = new TreeMap<>();
+    for (Loan loan : returnedLoans) {
+      Member member = loan.getMember();
+      ReportAccumulator acc = grouped.computeIfAbsent(
+          member.getId(), id -> new ReportAccumulator(id, member.getFullName()));
+      acc.returnedCount += 1;
+      if (loan.getReturnedDate().isAfter(loan.getDueDate())) {
+        acc.lateCount += 1;
+      }
+      acc.totalFine += (long) loan.getRenewalFine() + (long) loan.getLateFine();
+    }
+
+    List<MemberReportRow> rows = grouped.values().stream()
+        .map(acc -> new MemberReportRow(
+            acc.memberId, acc.memberName, acc.returnedCount, acc.lateCount, acc.totalFine))
+        .toList();
+    return Map.of("from", fromDate.toString(), "to", toDate.toString(), "members", rows);
+  }
+
+  private static class ReportAccumulator {
+    final Long memberId;
+    final String memberName;
+    int returnedCount = 0;
+    int lateCount = 0;
+    long totalFine = 0L;
+
+    ReportAccumulator(Long memberId, String memberName) {
+      this.memberId = memberId;
+      this.memberName = memberName;
+    }
   }
 
   public Loan createLoan(CreateLoanRequest request) {

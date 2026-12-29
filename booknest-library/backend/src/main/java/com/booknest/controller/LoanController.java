@@ -49,4 +49,11 @@ public class LoanController {
   public Map<String, Object> getLoanRenewals(@PathVariable Long id) {
     return loanService.getLoanRenewals(id);
   }
+
+  @PostMapping("/{id}/return")
+  public Map<String, Loan> returnLoan(
+      @PathVariable Long id,
+      @RequestBody(required = false) JsonNode body) {
+    return Map.of("loan", loanService.returnLoan(id, body));
+  }
 }

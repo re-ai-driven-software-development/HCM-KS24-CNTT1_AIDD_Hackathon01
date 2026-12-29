@@ -5,9 +5,11 @@ import {
   fetchHealth,
   fetchLoanRenewals,
   fetchLoans,
+  fetchMemberReport,
   fetchMembers,
   pickupLoan,
   renewLoan,
+  returnLoan,
 } from "./api/loansApi";
 
 const INITIAL_FORM = {
@@ -47,6 +49,12 @@ const ERROR_MESSAGES = {
     "Mỗi phiếu chỉ được gia hạn tối đa 2 lần.",
   "Total renewed days across BORROWED loans cannot exceed 10 days":
     "Tổng số ngày gia hạn của các phiếu đang mượn vượt quá hạn mức 10 ngày.",
+  "condition must be GOOD or MINOR_DAMAGE":
+    "Tình trạng sách không hợp lệ (chỉ chấp nhận Bình thường hoặc Hỏng nhẹ).",
+  "Only BORROWED loans can be returned":
+    "Chỉ trả được sách đối với phiếu đang ở trạng thái Đang mượn.",
+  "from date must not be after to date":
+    "Ngày bắt đầu không được sau ngày kết thúc.",
   "Invalid JSON payload": "Dữ liệu gửi lên không đúng định dạng JSON.",
 };
 
@@ -81,7 +89,11 @@ export default function App() {
   const [banner, setBanner] = useState(null);
   const [renewModal, setRenewModal] = useState(null);
   const [renewDays, setRenewDays] = useState("");
+  const [returnModal, setReturnModal] = useState(null);
+  const [returnCondition, setReturnCondition] = useState("GOOD");
   const [historyPanel, setHistoryPanel] = useState(null);
+  const [reportRange, setReportRange] = useState({ from: "2026-12-01", to: "2026-12-21" });
+  const [reportData, setReportData] = useState(null);
   const keywordDebounceRef = useRef(null);
 
   const showBanner = (type, text) => {
@@ -97,10 +109,12 @@ export default function App() {
   }, [banner?.id]);
 
   useEffect(() => {
-    if (!renewModal && !historyPanel) return undefined;
+    if (!renewModal && !returnModal && !historyPanel) return undefined;
     function handleKeyDown(event) {
       if (event.key === "Escape") {
-        if (renewModal) {
+        if (returnModal) {
+          setReturnModal(null);
+        } else if (renewModal) {
           setRenewModal(null);
         } else if (historyPanel) {
           setHistoryPanel(null);
@@ -109,7 +123,7 @@ export default function App() {
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [renewModal, historyPanel]);
+  }, [renewModal, returnModal, historyPanel]);
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -193,6 +207,48 @@ export default function App() {
     }
   }
 
+  function openReturnModal(loan) {
+    setReturnModal(loan);
+    setReturnCondition("GOOD");
+  }
+
+  async function handleSubmitReturn(event) {
+    event.preventDefault();
+    if (!returnModal) return;
+    try {
+      const data = await returnLoan(returnModal.id, returnCondition);
+      const loan = data.loan;
+      const parts = [`Đã trả phiếu #${loan.id}`];
+      if (loan.lateFine > 0) parts.push(`phạt trễ ${money(loan.lateFine)}`);
+      if (loan.damageFee > 0) parts.push(`phí hỏng nhẹ ${money(loan.damageFee)}`);
+      const sign = loan.pointsChange > 0 ? `+${loan.pointsChange}` : `${loan.pointsChange}`;
+      parts.push(`điểm thay đổi ${sign}`);
+      showBanner("ok", parts.join(" · "));
+      setReturnModal(null);
+      await refreshList();
+      if (reportData) {
+        try {
+          const nextReport = await fetchMemberReport(reportRange.from, reportRange.to);
+          setReportData(nextReport);
+        } catch {
+          // Keep existing report state if current filter inputs are invalid
+        }
+      }
+    } catch (err) {
+      showBanner("err", translateError(err.message));
+    }
+  }
+
+  async function handleLoadReport(event) {
+    event.preventDefault();
+    try {
+      const data = await fetchMemberReport(reportRange.from, reportRange.to);
+      setReportData(data);
+    } catch (err) {
+      showBanner("err", translateError(err.message));
+    }
+  }
+
   async function handleShowHistory(loan) {
     try {
       const data = await fetchLoanRenewals(loan.id);
@@ -263,7 +319,9 @@ export default function App() {
             Ngày hẹn lấy
             <input type="date" value={form.borrowDate} onChange={(e) => setForm({ ...form, borrowDate: e.target.value })} />
           </label>
-          <button type="submit">Tạo phiếu</button>
+          <button type="submit" className="btn-modal btn-create">
+            Tạo phiếu
+          </button>
         </form>
       </div>
 
@@ -313,23 +371,45 @@ export default function App() {
                   <td className="nowrap">{formatDate(loan.borrowDate)}</td>
                   <td className="nowrap">{formatDate(loan.dueDate)}</td>
                   <td className="nowrap">{loan.renewalCount}/2 lần · {loan.renewedDays} ngày</td>
-                  <td className="nowrap">{money(loan.renewalFine + loan.lateFine)}</td>
+                  <td className="nowrap">
+                    {money(loan.renewalFine + loan.lateFine)}
+                    {loan.damageFee > 0 && (
+                      <div className="sub-note">+{money(loan.damageFee)} hỏng nhẹ</div>
+                    )}
+                  </td>
                   <td className="nowrap">{STATUS_LABELS[loan.status] || loan.status}</td>
                   <td className="nowrap">
                     <div className="action-group">
                       {loan.status === "RESERVED" && (
-                        <button type="button" className="btn-sm" onClick={() => handlePickup(loan.id)}>
+                        <button
+                          type="button"
+                          className="btn-action btn-pickup"
+                          onClick={() => handlePickup(loan.id)}
+                        >
                           Nhận sách
                         </button>
                       )}
                       {loan.status === "BORROWED" && (
-                        <button type="button" className="btn-sm" onClick={() => openRenewModal(loan)}>
-                          Gia hạn
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="btn-action btn-renew"
+                            onClick={() => openRenewModal(loan)}
+                          >
+                            Gia hạn
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-action btn-return"
+                            onClick={() => openReturnModal(loan)}
+                          >
+                            Trả sách
+                          </button>
+                        </>
                       )}
                       <button
                         type="button"
-                        className="btn-sm secondary"
+                        className="btn-action btn-history"
                         onClick={() => handleShowHistory(loan)}
                       >
                         Lịch sử
@@ -342,6 +422,131 @@ export default function App() {
           </table>
         </div>
       </div>
+
+      <div className="card">
+        <h3>Báo cáo theo thành viên</h3>
+        <form noValidate className="report-controls" onSubmit={handleLoadReport}>
+          <label className="form-date-label">
+            Từ ngày
+            <input
+              type="date"
+              value={reportRange.from}
+              onChange={(e) => setReportRange((prev) => ({ ...prev, from: e.target.value }))}
+            />
+          </label>
+          <label className="form-date-label">
+            Đến ngày
+            <input
+              type="date"
+              value={reportRange.to}
+              onChange={(e) => setReportRange((prev) => ({ ...prev, to: e.target.value }))}
+            />
+          </label>
+          <button type="submit" className="btn-modal btn-pickup">
+            Xem báo cáo
+          </button>
+        </form>
+        <p className="muted report-note">
+          Chỉ tính phiếu Đã trả trong khoảng ngày (tính cả 2 đầu). Tổng phạt = phạt gia hạn + phạt trễ
+          (không cộng phí hỏng nhẹ). Sắp xếp theo mã thành viên tăng dần, không xếp hạng.
+        </p>
+        {reportData && (
+          reportData.members.length === 0 ? (
+            <p className="muted">
+              Không có phiếu trả nào trong khoảng {formatDate(reportData.from)} – {formatDate(reportData.to)}.
+            </p>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th className="nowrap">Mã TV</th>
+                    <th>Tên thành viên</th>
+                    <th className="nowrap">Số phiếu trả</th>
+                    <th className="nowrap">Số phiếu trễ</th>
+                    <th className="nowrap">Tổng phạt</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reportData.members.map((row) => (
+                    <tr key={row.memberId}>
+                      <td className="nowrap">{row.memberId}</td>
+                      <td>{row.memberName}</td>
+                      <td className="nowrap">{row.returnedCount}</td>
+                      <td className="nowrap">{row.lateCount}</td>
+                      <td className="nowrap">{money(row.totalFine)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
+        )}
+      </div>
+
+      {returnModal && (
+        <div
+          className="modal-overlay"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setReturnModal(null);
+          }}
+        >
+          <div
+            className="modal modal-sm modal-return"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="return-modal-title"
+          >
+            <div className="modal-header">
+              <div>
+                <h3 id="return-modal-title">Trả sách — Phiếu #{returnModal.id}</h3>
+              </div>
+              <button
+                type="button"
+                className="modal-close"
+                aria-label="Đóng"
+                onClick={() => setReturnModal(null)}
+              >
+                ×
+              </button>
+            </div>
+            <div className="modal-info">
+              <div><strong>Sách:</strong> {returnModal.book?.title}</div>
+              <div><strong>Thành viên:</strong> {returnModal.member?.fullName}</div>
+              <div><strong>Hạn trả:</strong> {formatDate(returnModal.dueDate)}</div>
+            </div>
+            <form noValidate onSubmit={handleSubmitReturn}>
+              <label className="modal-field">
+                Tình trạng sách khi trả
+                <select
+                  value={returnCondition}
+                  onChange={(e) => setReturnCondition(e.target.value)}
+                >
+                  <option value="GOOD">Bình thường (GOOD)</option>
+                  <option value="MINOR_DAMAGE">Hỏng nhẹ (MINOR_DAMAGE)</option>
+                </select>
+              </label>
+              <p className="muted modal-hint">
+                Quy tắc hỏng nhẹ: thu phí 20% giá sách (làm tròn xuống bội số 1.000 VND), không cộng
+                +10 điểm dù trả đúng hạn; nếu trễ từ 4 ngày vẫn trừ 10 điểm (sàn 0). Phí hỏng nhẹ
+                không cộng vào tổng phạt báo cáo.
+              </p>
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn-modal btn-history"
+                  onClick={() => setReturnModal(null)}
+                >
+                  Huỷ
+                </button>
+                <button type="submit" className="btn-modal btn-return">
+                  Xác nhận trả
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {renewModal && (
         <div
@@ -389,12 +594,14 @@ export default function App() {
               <div className="modal-actions">
                 <button
                   type="button"
-                  className="secondary"
+                  className="btn-modal btn-history"
                   onClick={() => setRenewModal(null)}
                 >
                   Huỷ
                 </button>
-                <button type="submit">Xác nhận gia hạn</button>
+                <button type="submit" className="btn-modal btn-renew">
+                  Xác nhận gia hạn
+                </button>
               </div>
             </form>
           </div>

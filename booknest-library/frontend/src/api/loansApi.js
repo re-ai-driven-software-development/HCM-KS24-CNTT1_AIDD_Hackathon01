@@ -58,3 +58,20 @@ export async function renewLoan(id, extraDays) {
 export async function fetchLoanRenewals(id) {
   return parseResponse(await fetch(`/api/loans/${id}/renewals`));
 }
+
+export async function returnLoan(id, condition = "GOOD") {
+  return parseResponse(
+    await fetch(`/api/loans/${id}/return`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ condition }),
+    })
+  );
+}
+
+export async function fetchMemberReport(from, to) {
+  const params = new URLSearchParams();
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  return parseResponse(await fetch(`/api/reports/members?${params.toString()}`));
+}
