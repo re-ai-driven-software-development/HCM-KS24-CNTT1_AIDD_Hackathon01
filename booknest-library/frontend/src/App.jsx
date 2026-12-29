@@ -92,9 +92,21 @@ export default function App() {
   const [returnModal, setReturnModal] = useState(null);
   const [returnCondition, setReturnCondition] = useState("GOOD");
   const [historyPanel, setHistoryPanel] = useState(null);
+  const [activeTab, setActiveTab] = useState("loans");
   const [reportRange, setReportRange] = useState({ from: "2026-12-01", to: "2026-12-21" });
   const [reportData, setReportData] = useState(null);
   const keywordDebounceRef = useRef(null);
+
+  const isIsoDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value || "");
+  const reportDateError = !reportRange.from || !reportRange.to
+    ? "Vui lòng chọn đủ Từ ngày và Đến ngày."
+    : reportRange.from > reportRange.to
+      ? "Từ ngày không được lớn hơn Đến ngày."
+      : "";
+  const borrowDateError =
+    isIsoDate(today) && form.borrowDate && form.borrowDate < today
+      ? "Ngày hẹn lấy không được nhỏ hơn ngày hệ thống."
+      : "";
 
   const showBanner = (type, text) => {
     setBanner({ id: Date.now(), type, text });
@@ -239,13 +251,33 @@ export default function App() {
     }
   }
 
-  async function handleLoadReport(event) {
-    event.preventDefault();
+  async function loadReport(range = reportRange) {
     try {
-      const data = await fetchMemberReport(reportRange.from, reportRange.to);
+      const data = await fetchMemberReport(range.from, range.to);
       setReportData(data);
     } catch (err) {
+      setReportData(null);
       showBanner("err", translateError(err.message));
+    }
+  }
+
+  async function handleLoadReport(event) {
+    event.preventDefault();
+    await loadReport(reportRange);
+  }
+
+  function changeReportDate(field, value) {
+    const next = { ...reportRange, [field]: value };
+    setReportRange(next);
+    if (!next.from || !next.to || next.from > next.to) {
+      setReportData(null);
+    }
+  }
+
+  function switchTab(tab) {
+    setActiveTab(tab);
+    if (tab === "reports" && !reportData && !reportDateError) {
+      loadReport(reportRange);
     }
   }
 
@@ -284,6 +316,27 @@ export default function App() {
       <h1>BookNest</h1>
       <div className="meta">Quản lý mượn sách thư viện · Ngày hệ thống: {formatDate(today)}</div>
 
+      <div className="tabs" role="tablist" aria-label="Điều hướng chức năng">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "loans"}
+          className={`tab-btn${activeTab === "loans" ? " active" : ""}`}
+          onClick={() => switchTab("loans")}
+        >
+          Quản lý phiếu mượn
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "reports"}
+          className={`tab-btn${activeTab === "reports" ? " active" : ""}`}
+          onClick={() => switchTab("reports")}
+        >
+          Báo cáo theo thành viên
+        </button>
+      </div>
+
       {banner && (
         <div key={banner.id} className={`banner ${banner.type}`} role="status">
           <span>{banner.text}</span>
@@ -298,34 +351,43 @@ export default function App() {
         </div>
       )}
 
-      <div className="card">
-        <h3>Tạo phiếu mượn (đặt giữ sách)</h3>
-        <form className="form-grid" onSubmit={handleCreate}>
-          <select value={form.memberId} onChange={(e) => setForm({ ...form, memberId: e.target.value })}>
-            {members.map((member) => (
-              <option key={member.id} value={member.id}>
-                {member.fullName} ({member.points} điểm)
-              </option>
-            ))}
-          </select>
-          <select value={form.bookId} onChange={(e) => setForm({ ...form, bookId: e.target.value })}>
-            {books.map((book) => (
-              <option key={book.id} value={book.id}>
-                {book.title}
-              </option>
-            ))}
-          </select>
-          <label className="form-date-label">
-            Ngày hẹn lấy
-            <input type="date" value={form.borrowDate} onChange={(e) => setForm({ ...form, borrowDate: e.target.value })} />
-          </label>
-          <button type="submit" className="btn-modal btn-create">
-            Tạo phiếu
-          </button>
-        </form>
-      </div>
+      {activeTab === "loans" && (
+        <>
+          <div className="card">
+            <h3>Tạo phiếu mượn (đặt giữ sách)</h3>
+            <form className="form-grid" onSubmit={handleCreate}>
+              <select value={form.memberId} onChange={(e) => setForm({ ...form, memberId: e.target.value })}>
+                {members.map((member) => (
+                  <option key={member.id} value={member.id}>
+                    {member.fullName} ({member.points} điểm)
+                  </option>
+                ))}
+              </select>
+              <select value={form.bookId} onChange={(e) => setForm({ ...form, bookId: e.target.value })}>
+                {books.map((book) => (
+                  <option key={book.id} value={book.id}>
+                    {book.title}
+                  </option>
+                ))}
+              </select>
+              <label className="form-date-label">
+                Ngày hẹn lấy
+                <input
+                  type="date"
+                  className={borrowDateError ? "input-invalid" : ""}
+                  aria-invalid={Boolean(borrowDateError)}
+                  value={form.borrowDate}
+                  onChange={(e) => setForm({ ...form, borrowDate: e.target.value })}
+                />
+              </label>
+              <button type="submit" className="btn-modal btn-create">
+                Tạo phiếu
+              </button>
+            </form>
+            {borrowDateError && <p className="field-error">{borrowDateError}</p>}
+          </div>
 
-      <div className="card">
+          <div className="card">
         <div className="filter-row">
           <select value={filters.status} onChange={(e) => changeFilter("status", e.target.value)}>
             <option value="">Tất cả trạng thái</option>
@@ -422,67 +484,76 @@ export default function App() {
           </table>
         </div>
       </div>
+        </>
+      )}
 
-      <div className="card">
-        <h3>Báo cáo theo thành viên</h3>
-        <form noValidate className="report-controls" onSubmit={handleLoadReport}>
-          <label className="form-date-label">
-            Từ ngày
-            <input
-              type="date"
-              value={reportRange.from}
-              onChange={(e) => setReportRange((prev) => ({ ...prev, from: e.target.value }))}
-            />
-          </label>
-          <label className="form-date-label">
-            Đến ngày
-            <input
-              type="date"
-              value={reportRange.to}
-              onChange={(e) => setReportRange((prev) => ({ ...prev, to: e.target.value }))}
-            />
-          </label>
-          <button type="submit" className="btn-modal btn-pickup">
-            Xem báo cáo
-          </button>
-        </form>
-        <p className="muted report-note">
-          Chỉ tính phiếu Đã trả trong khoảng ngày (tính cả 2 đầu). Tổng phạt = phạt gia hạn + phạt trễ
-          (không cộng phí hỏng nhẹ). Sắp xếp theo mã thành viên tăng dần, không xếp hạng.
-        </p>
-        {reportData && (
-          reportData.members.length === 0 ? (
-            <p className="muted">
-              Không có phiếu trả nào trong khoảng {formatDate(reportData.from)} – {formatDate(reportData.to)}.
-            </p>
-          ) : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th className="nowrap">Mã TV</th>
-                    <th>Tên thành viên</th>
-                    <th className="nowrap">Số phiếu trả</th>
-                    <th className="nowrap">Số phiếu trễ</th>
-                    <th className="nowrap">Tổng phạt</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {reportData.members.map((row) => (
-                    <tr key={row.memberId}>
-                      <td className="nowrap">{row.memberId}</td>
-                      <td>{row.memberName}</td>
-                      <td className="nowrap">{row.returnedCount}</td>
-                      <td className="nowrap">{row.lateCount}</td>
-                      <td className="nowrap">{money(row.totalFine)}</td>
+      {activeTab === "reports" && (
+        <div className="card">
+          <h3>Báo cáo theo thành viên</h3>
+          <form noValidate className="report-controls" onSubmit={handleLoadReport}>
+            <label className="form-date-label">
+              Từ ngày
+              <input
+                type="date"
+                className={reportDateError ? "input-invalid" : ""}
+                aria-invalid={Boolean(reportDateError)}
+                value={reportRange.from}
+                onChange={(e) => changeReportDate("from", e.target.value)}
+              />
+            </label>
+            <label className="form-date-label">
+              Đến ngày
+              <input
+                type="date"
+                className={reportDateError ? "input-invalid" : ""}
+                aria-invalid={Boolean(reportDateError)}
+                value={reportRange.to}
+                onChange={(e) => changeReportDate("to", e.target.value)}
+              />
+            </label>
+            <button type="submit" className="btn-modal btn-pickup">
+              Xem báo cáo
+            </button>
+          </form>
+          {reportDateError && <p className="field-error">{reportDateError}</p>}
+          <p className="muted report-note">
+            Chỉ tính phiếu Đã trả trong khoảng ngày (tính cả 2 đầu). Tổng phạt = phạt gia hạn + phạt trễ
+            (không cộng phí hỏng nhẹ). Sắp xếp theo mã thành viên tăng dần, không xếp hạng.
+          </p>
+          {reportData && (
+            reportData.members.length === 0 ? (
+              <p className="muted">
+                Không có phiếu trả nào trong khoảng {formatDate(reportData.from)} – {formatDate(reportData.to)}.
+              </p>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th className="nowrap">Mã TV</th>
+                      <th>Tên thành viên</th>
+                      <th className="nowrap">Số phiếu trả</th>
+                      <th className="nowrap">Số phiếu trễ</th>
+                      <th className="nowrap">Tổng phạt</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )
-        )}
-      </div>
+                  </thead>
+                  <tbody>
+                    {reportData.members.map((row) => (
+                      <tr key={row.memberId}>
+                        <td className="nowrap">{row.memberId}</td>
+                        <td>{row.memberName}</td>
+                        <td className="nowrap">{row.returnedCount}</td>
+                        <td className="nowrap">{row.lateCount}</td>
+                        <td className="nowrap">{money(row.totalFine)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          )}
+        </div>
+      )}
 
       {returnModal && (
         <div
