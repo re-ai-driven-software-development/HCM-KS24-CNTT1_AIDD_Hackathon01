@@ -6,37 +6,51 @@ import com.booknest.model.Book;
 import com.booknest.model.Loan;
 import com.booknest.model.LoanStatus;
 import com.booknest.model.Member;
+import com.booknest.model.RenewalHistory;
 import com.booknest.repository.BookRepository;
 import com.booknest.repository.LoanRepository;
 import com.booknest.repository.MemberRepository;
+import com.booknest.repository.RenewalHistoryRepository;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class LoanService {
   public static final int LOAN_DAYS = 14;
   public static final int MAX_ACTIVE_LOANS = 3;
   public static final int PICKUP_WINDOW_DAYS = 3;
+  public static final int MAX_RENEWALS_PER_LOAN = 2;
+  public static final int MAX_OVERDUE_DAYS_FOR_RENEWAL = 5;
+  public static final int MAX_RENEWED_DAYS_PER_MEMBER = 10;
+  public static final int MIN_EXTRA_DAYS = 1;
+  public static final int MAX_EXTRA_DAYS = 7;
   private static final List<LoanStatus> ACTIVE_STATUSES = List.of(LoanStatus.RESERVED, LoanStatus.BORROWED);
 
   private final LoanRepository loanRepository;
   private final BookRepository bookRepository;
   private final MemberRepository memberRepository;
+  private final RenewalHistoryRepository renewalHistoryRepository;
   private final String configuredToday;
 
   public LoanService(
       LoanRepository loanRepository,
       BookRepository bookRepository,
       MemberRepository memberRepository,
+      RenewalHistoryRepository renewalHistoryRepository,
       @Value("${booknest.today:2026-12-22}") String configuredToday) {
     this.loanRepository = loanRepository;
     this.bookRepository = bookRepository;
     this.memberRepository = memberRepository;
+    this.renewalHistoryRepository = renewalHistoryRepository;
     this.configuredToday = configuredToday;
   }
 
@@ -125,6 +139,96 @@ public class LoanService {
 
     loan.setStatus(LoanStatus.BORROWED);
     return loanRepository.save(loan);
+  }
+
+  public int calculateLateFine(Loan loan, LocalDate today) {
+    long overdueDays = Math.max(0L, ChronoUnit.DAYS.between(loan.getDueDate(), today));
+    if (overdueDays == 0) {
+      return 0;
+    }
+    long dailyFine = loan.getBook().getDailyFine();
+    long rawFine;
+    if (overdueDays <= 3) {
+      rawFine = overdueDays * dailyFine;
+    } else {
+      rawFine = 3L * dailyFine + (overdueDays - 3L) * (2L * dailyFine);
+    }
+    return (int) Math.min(rawFine, loan.getBook().getPrice());
+  }
+
+  private int parseExtraDays(JsonNode body) {
+    if (body == null || !body.isObject() || !body.has("extraDays")) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "extraDays must be an integer between 1 and 7");
+    }
+    JsonNode node = body.get("extraDays");
+    if (node == null || node.isNull() || !node.isIntegralNumber() || !node.canConvertToInt()) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "extraDays must be an integer between 1 and 7");
+    }
+    int extraDays = node.intValue();
+    if (extraDays < MIN_EXTRA_DAYS || extraDays > MAX_EXTRA_DAYS) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "extraDays must be an integer between 1 and 7");
+    }
+    return extraDays;
+  }
+
+  @Transactional
+  public Map<String, Object> renewLoan(Long loanId, JsonNode body) {
+    int extraDays = parseExtraDays(body);
+    Loan loan = loanRepository.findById(loanId)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Loan not found"));
+    if (loan.getStatus() != LoanStatus.BORROWED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only BORROWED loans can be renewed");
+    }
+
+    LocalDate today = getToday();
+    long overdueDays = Math.max(0L, ChronoUnit.DAYS.between(loan.getDueDate(), today));
+    if (overdueDays > MAX_OVERDUE_DAYS_FOR_RENEWAL) {
+      throw new ApiException(HttpStatus.CONFLICT, "Loans overdue by more than 5 days cannot be renewed");
+    }
+    if (loan.getRenewalCount() >= MAX_RENEWALS_PER_LOAN) {
+      throw new ApiException(HttpStatus.CONFLICT, "A loan can be renewed at most 2 times");
+    }
+
+    int borrowedRenewedDays = loanRepository
+        .findByMemberIdAndStatus(loan.getMember().getId(), LoanStatus.BORROWED)
+        .stream()
+        .mapToInt(Loan::getRenewedDays)
+        .sum();
+    if (borrowedRenewedDays + extraDays > MAX_RENEWED_DAYS_PER_MEMBER) {
+      throw new ApiException(
+          HttpStatus.CONFLICT,
+          "Total renewed days across BORROWED loans cannot exceed 10 days");
+    }
+
+    LocalDate oldDueDate = loan.getDueDate();
+    LocalDate newDueDate = (overdueDays == 0 ? oldDueDate : today).plusDays(extraDays);
+    int fine = overdueDays == 0 ? 0 : calculateLateFine(loan, today);
+
+    loan.setDueDate(newDueDate);
+    loan.setRenewalCount(loan.getRenewalCount() + 1);
+    loan.setRenewedDays(loan.getRenewedDays() + extraDays);
+    loan.setRenewalFine(loan.getRenewalFine() + fine);
+    Loan updatedLoan = loanRepository.save(loan);
+
+    RenewalHistory record = new RenewalHistory();
+    record.setLoan(updatedLoan);
+    record.setOldDueDate(oldDueDate);
+    record.setNewDueDate(newDueDate);
+    record.setExtraDays(extraDays);
+    record.setFine(fine);
+    record.setRenewedDate(today);
+    renewalHistoryRepository.save(record);
+
+    List<RenewalHistory> history = renewalHistoryRepository.findByLoanIdOrderByIdAsc(loanId);
+    return Map.of("loan", updatedLoan, "fine", fine, "history", history);
+  }
+
+  public Map<String, Object> getLoanRenewals(Long loanId) {
+    if (!loanRepository.existsById(loanId)) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "Loan not found");
+    }
+    List<RenewalHistory> history = renewalHistoryRepository.findByLoanIdOrderByIdAsc(loanId);
+    return Map.of("loanId", loanId, "history", history);
   }
 
   public Loan createLoan(CreateLoanRequest request) {

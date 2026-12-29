@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { createLoan, fetchBooks, fetchHealth, fetchLoans, fetchMembers, pickupLoan } from "./api/loansApi";
+import {
+  createLoan,
+  fetchBooks,
+  fetchHealth,
+  fetchLoanRenewals,
+  fetchLoans,
+  fetchMembers,
+  pickupLoan,
+  renewLoan,
+} from "./api/loansApi";
 
 const INITIAL_FORM = {
   memberId: "1",
@@ -28,6 +37,16 @@ const ERROR_MESSAGES = {
   "Only RESERVED loans can be picked up": "Chỉ nhận được sách đối với phiếu đang ở trạng thái Đã đặt.",
   "Pickup is only allowed within 3 days from borrowDate":
     "Chỉ được nhận sách trong vòng 3 ngày kể từ ngày hẹn lấy (từ ngày hẹn đến hết ngày thứ 3).",
+  "extraDays must be an integer between 1 and 7":
+    "Số ngày gia hạn phải là số nguyên từ 1 đến 7.",
+  "Only BORROWED loans can be renewed":
+    "Chỉ gia hạn được phiếu đang ở trạng thái Đang mượn.",
+  "Loans overdue by more than 5 days cannot be renewed":
+    "Phiếu quá hạn trên 5 ngày không thể gia hạn.",
+  "A loan can be renewed at most 2 times":
+    "Mỗi phiếu chỉ được gia hạn tối đa 2 lần.",
+  "Total renewed days across BORROWED loans cannot exceed 10 days":
+    "Tổng số ngày gia hạn của các phiếu đang mượn vượt quá hạn mức 10 ngày.",
   "Invalid JSON payload": "Dữ liệu gửi lên không đúng định dạng JSON.",
 };
 
@@ -60,6 +79,8 @@ export default function App() {
   const [form, setForm] = useState(INITIAL_FORM);
   const [filters, setFilters] = useState({ status: "", keyword: "", memberId: "" });
   const [banner, setBanner] = useState(null);
+  const [renewDaysMap, setRenewDaysMap] = useState({});
+  const [historyPanel, setHistoryPanel] = useState(null);
   const keywordDebounceRef = useRef(null);
 
   const showBanner = (type, text) => {
@@ -118,6 +139,48 @@ export default function App() {
       const data = await pickupLoan(loanId);
       showBanner("ok", `Đã nhận sách cho phiếu mượn #${data.loan.id}`);
       await refreshList();
+    } catch (err) {
+      showBanner("err", translateError(err.message));
+    }
+  }
+
+  async function handleRenew(loan) {
+    const rawValue = (renewDaysMap[loan.id] ?? "").trim();
+    if (!/^\d+$/.test(rawValue)) {
+      showBanner("err", "Số ngày gia hạn phải là số nguyên từ 1 đến 7.");
+      return;
+    }
+    const extraDays = Number(rawValue);
+    if (!Number.isInteger(extraDays) || extraDays < 1 || extraDays > 7) {
+      showBanner("err", "Số ngày gia hạn phải là số nguyên từ 1 đến 7.");
+      return;
+    }
+    try {
+      const data = await renewLoan(loan.id, extraDays);
+      const fineText = data.fine > 0 ? `, phạt trễ ${money(data.fine)}` : ", không phát sinh phạt";
+      showBanner(
+        "ok",
+        `Đã gia hạn phiếu #${data.loan.id} thêm ${extraDays} ngày, hạn mới ${formatDate(data.loan.dueDate)}${fineText}`
+      );
+      setRenewDaysMap((prev) => ({ ...prev, [loan.id]: "" }));
+      if (historyPanel?.loanId === loan.id) {
+        setHistoryPanel((prev) => (prev ? { ...prev, history: data.history } : prev));
+      }
+      await refreshList();
+    } catch (err) {
+      showBanner("err", translateError(err.message));
+    }
+  }
+
+  async function handleShowHistory(loan) {
+    try {
+      const data = await fetchLoanRenewals(loan.id);
+      setHistoryPanel({
+        loanId: loan.id,
+        bookTitle: loan.book?.title || "",
+        memberName: loan.member?.fullName || "",
+        history: data.history || [],
+      });
     } catch (err) {
       showBanner("err", translateError(err.message));
     }
@@ -205,41 +268,124 @@ export default function App() {
             onChange={(e) => changeFilter("keyword", e.target.value)}
           />
         </div>
-        <table>
-          <thead>
-            <tr>
-              <th className="nowrap">ID</th>
-              <th>Sách</th>
-              <th>Thành viên</th>
-              <th className="nowrap">Ngày mượn</th>
-              <th className="nowrap">Hạn trả</th>
-              <th className="nowrap">Phạt</th>
-              <th className="nowrap">Trạng thái</th>
-              <th className="nowrap">Thao tác</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loans.map((loan) => (
-              <tr key={loan.id}>
-                <td className="nowrap">{loan.id}</td>
-                <td>{loan.book?.title}</td>
-                <td>{loan.member?.fullName}</td>
-                <td className="nowrap">{formatDate(loan.borrowDate)}</td>
-                <td className="nowrap">{formatDate(loan.dueDate)}</td>
-                <td className="nowrap">{money(loan.renewalFine + loan.lateFine)}</td>
-                <td className="nowrap">{STATUS_LABELS[loan.status] || loan.status}</td>
-                <td className="nowrap">
-                  {loan.status === "RESERVED" && (
-                    <button type="button" className="btn-sm" onClick={() => handlePickup(loan.id)}>
-                      Nhận sách
-                    </button>
-                  )}
-                </td>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th className="nowrap">ID</th>
+                <th>Sách</th>
+                <th>Thành viên</th>
+                <th className="nowrap">Ngày mượn</th>
+                <th className="nowrap">Hạn trả</th>
+                <th className="nowrap">Gia hạn</th>
+                <th className="nowrap">Phạt</th>
+                <th className="nowrap">Trạng thái</th>
+                <th className="nowrap">Thao tác</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {loans.map((loan) => (
+                <tr key={loan.id}>
+                  <td className="nowrap">{loan.id}</td>
+                  <td>{loan.book?.title}</td>
+                  <td>{loan.member?.fullName}</td>
+                  <td className="nowrap">{formatDate(loan.borrowDate)}</td>
+                  <td className="nowrap">{formatDate(loan.dueDate)}</td>
+                  <td className="nowrap">{loan.renewalCount}/2 lần · {loan.renewedDays} ngày</td>
+                  <td className="nowrap">{money(loan.renewalFine + loan.lateFine)}</td>
+                  <td className="nowrap">{STATUS_LABELS[loan.status] || loan.status}</td>
+                  <td className="nowrap">
+                    <div className="action-group">
+                      {loan.status === "RESERVED" && (
+                        <button type="button" className="btn-sm" onClick={() => handlePickup(loan.id)}>
+                          Nhận sách
+                        </button>
+                      )}
+                      {loan.status === "BORROWED" && (
+                        <>
+                          <input
+                            type="number"
+                            min="1"
+                            max="7"
+                            step="1"
+                            className="renew-input"
+                            placeholder="1-7"
+                            aria-label={`Số ngày gia hạn cho phiếu #${loan.id}`}
+                            value={renewDaysMap[loan.id] ?? ""}
+                            onChange={(e) =>
+                              setRenewDaysMap((prev) => ({ ...prev, [loan.id]: e.target.value }))
+                            }
+                          />
+                          <button type="button" className="btn-sm" onClick={() => handleRenew(loan)}>
+                            Gia hạn
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        className="btn-sm secondary"
+                        onClick={() => handleShowHistory(loan)}
+                      >
+                        Lịch sử
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
+
+      {historyPanel && (
+        <div className="card">
+          <div className="history-header">
+            <div>
+              <h3>Lịch sử gia hạn — Phiếu #{historyPanel.loanId}</h3>
+              <div className="muted">
+                {historyPanel.bookTitle} · {historyPanel.memberName}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn-sm secondary"
+              onClick={() => setHistoryPanel(null)}
+            >
+              Đóng
+            </button>
+          </div>
+          {historyPanel.history.length === 0 ? (
+            <p className="muted">Chưa có lịch sử gia hạn được ghi nhận cho phiếu này.</p>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th className="nowrap">Lần</th>
+                    <th className="nowrap">Ngày thực hiện</th>
+                    <th className="nowrap">Hạn trả cũ</th>
+                    <th className="nowrap">Hạn trả mới</th>
+                    <th className="nowrap">Số ngày thêm</th>
+                    <th className="nowrap">Phạt</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {historyPanel.history.map((item, idx) => (
+                    <tr key={item.id}>
+                      <td className="nowrap">{idx + 1}</td>
+                      <td className="nowrap">{formatDate(item.renewedDate)}</td>
+                      <td className="nowrap">{formatDate(item.oldDueDate)}</td>
+                      <td className="nowrap">{formatDate(item.newDueDate)}</td>
+                      <td className="nowrap">+{item.extraDays} ngày</td>
+                      <td className="nowrap">{money(item.fine)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
