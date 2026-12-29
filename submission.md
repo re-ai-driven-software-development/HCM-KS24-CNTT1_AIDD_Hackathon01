@@ -11,10 +11,10 @@
 
 ## 1. Tài liệu chuẩn bị trước khi giao việc cho agent (mục 4.5)
 
-- `AGENTS.md`: quy ước dự án cho agent (stack, format lỗi `{"error": "..."}` với `400`/`404`/`409`, đọc `TODAY` từ `BOOKNEST_TODAY`, không hardcode dữ liệu mẫu, tiền số nguyên VND, điểm không âm, bảo toàn `sample-agent.diff` và `database/init.sql`, bảng mới tự tạo qua `ddl-auto=update`, lệnh kiểm chứng).
-- `docs/spec.md`: đặc tả đầy đủ `4.1`, `4.2`, `4.3` (API, schema bảng `renewal_history`, công thức phạt/điểm, toàn bộ trường hợp biên và mục **6. Phạm vi không làm**).
+- `AGENTS.md`: quy ước dự án cho agent (kiến trúc phân lớp Backend & modular React Frontend, tiêu chuẩn UI/Accessibility WCAG 2.1 AA, format lỗi `{"error": "..."}` với `400`/`404`/`409`, đọc `TODAY` từ `BOOKNEST_TODAY`, không hardcode dữ liệu mẫu, tiền số nguyên VND, điểm không âm, bảo toàn `sample-agent.diff` và `database/init.sql`, bảng mới tự tạo qua `ddl-auto=update`, lệnh kiểm chứng).
+- `docs/spec.md`: đặc tả đầy đủ `4.1`, `4.2`, `4.3` (API, schema bảng `renewal_history`, công thức phạt/điểm, toàn bộ trường hợp biên, mục **6. Phạm vi không làm** và mục **7. Thiết kế giao diện & Tiêu chuẩn WCAG 2.1 AA**).
   - **Quyết định tự chọn cho trường hợp sách hỏng nhẹ (`MINOR_DAMAGE`, mục 4.3):** nằm tại **`docs/spec.md` — Mục 5 (`Quyết định nghiệp vụ tự chọn cho MINOR_DAMAGE`)**. Tóm tắt: thu phí `20%` giá sách (làm tròn xuống bội số `1.000` VND bằng số nguyên), không cộng `+10` điểm dù trả đúng hạn, nếu trễ `>= 4` ngày vẫn trừ `10` điểm với sàn `0`; `damageFee` lưu riêng, không cộng vào `totalFine` của báo cáo.
-- `docs/plan.md`: kế hoạch chia 5 bước nhỏ (`4.1` → `4.2` → `4.3` → phản biện `sample-agent.diff` → reset `init.sql`, kiểm thử toàn diện & bàn giao), mỗi bước ghi rõ file dự kiến sửa và cách kiểm chứng.
+- `docs/plan.md`: kế hoạch chia 6 bước nhỏ (`4.1` → `4.2` → `4.3` → phản biện `sample-agent.diff` → kiểm thử toàn diện & bàn giao → refactor modular Frontend & chuẩn hóa tương phản WCAG 2.1 AA), mỗi bước ghi rõ file dự kiến sửa và cách kiểm chứng.
 
 ---
 
@@ -260,7 +260,10 @@ Date: Tue, 29 Dec 2026 07:32:12 GMT
 
 ```text
 === git log --oneline ===
-09c6267 (HEAD -> main) style: add tabs for loans/report and inline date validation
+7e578bb (HEAD -> main) refactor: modularize frontend components and improve WCAG 2.1 AA contrast
+4531097 docs: document frontend/backend architecture and WCAG 2.1 AA refactor plan
+9176253 (origin/main) docs: complete submission evidence and diff review
+09c6267 style: add tabs for loans/report and inline date validation
 8a106cf style: remove enum constants from return condition dropdown labels
 8383a18 feat: add loan return, minor damage rule and member report (4.3)
 516b3e2 feat: add loan renewal with late fine, history modal and renew modal (4.2)
@@ -268,29 +271,38 @@ e8ff39d feat: add loan renewal with late fine and history (4.2)
 e1bcc17 style: polish UI controls, date format, banner and search debounce
 31d7a02 feat: fix keyword search, add member filter and pickup (4.1)
 73d7f88 docs: add agent conventions, spec and implementation plan
-4d18f71 (origin/main) initial commit
+4d18f71 initial commit
 
 === git diff --stat 4d18f71 HEAD ===
- AGENTS.md                                          |  83 +++
+ AGENTS.md                                          | 109 +++++
  .../com/booknest/controller/LoanController.java    |  30 +-
- .../com/booknest/controller/ReportController.java  |  25 +
+ .../com/booknest/controller/ReportController.java  |  25 ++
  .../java/com/booknest/dto/MemberReportRow.java     |  24 +
  .../booknest/exception/GlobalExceptionHandler.java |   7 +
- .../java/com/booknest/model/RenewalHistory.java    |  54 ++
+ .../java/com/booknest/model/RenewalHistory.java    |  54 +++
  .../com/booknest/repository/LoanRepository.java    |   6 +
  .../repository/RenewalHistoryRepository.java       |   9 +
- .../java/com/booknest/service/LoanService.java     | 273 +++++++++-
+ .../java/com/booknest/service/LoanService.java     | 273 +++++++++++-
  booknest-library/frontend/index.html               |   5 +
- booknest-library/frontend/src/App.jsx              | 711 +++++++++++++++++++--
+ booknest-library/frontend/src/App.jsx              | 387 ++++++++++++----
  booknest-library/frontend/src/api/loansApi.js      |  42 +-
- booknest-library/frontend/src/styles.css           | 377 ++++++++++-
- docs/plan.md                                       | 117 ++++
- docs/spec.md                                       | 235 +++++++
- 15 files changed, 1928 insertions(+), 70 deletions(-)
+ .../frontend/src/components/CreateLoanForm.jsx     |  63 +++
+ .../frontend/src/components/LoanTable.jsx          | 135 ++++++
+ .../frontend/src/components/MemberReport.jsx       |  84 ++++
+ .../frontend/src/components/RenewLoanModal.jsx     |  76 ++++
+ .../src/components/RenewalHistoryModal.jsx         |  68 +++
+ .../frontend/src/components/ReturnLoanModal.jsx    |  75 ++++
+ .../frontend/src/components/ToastBanner.jsx        |  21 +
+ booknest-library/frontend/src/styles.css           | 485 ++++++++++++++++++++-
+ booknest-library/frontend/src/utils/loanHelpers.js |  75 ++++
+ docs/plan.md                                       | 143 ++++++
+ docs/spec.md                                       | 266 +++++++++++
+ submission.md                                      | 280 ++++++++++--
+ 24 files changed, 2609 insertions(+), 133 deletions(-)
 
 === git status ===
 On branch main
-Your branch is ahead of 'origin/main' by 8 commits.
+Your branch is ahead of 'origin/main' by 2 commits.
   (use "git push" to publish your local commits)
 
 Changes not staged for commit:
@@ -300,11 +312,11 @@ no changes added to commit (use "git add" and/or "git commit -a")
 
 === npm run build (trong booknest-library/frontend/) ===
 vite v5.4.21 building for production...
-✓ 32 modules transformed.
+✓ 40 modules transformed.
 dist/index.html                   0.80 kB │ gzip:  0.51 kB
-dist/assets/index-DSXB71Gt.css    6.92 kB │ gzip:  2.14 kB
-dist/assets/index-BQwW4I-V.js   160.40 kB │ gzip: 51.20 kB
-✓ built in 209ms
+dist/assets/index-wT5SnOBd.css    7.73 kB │ gzip:  2.35 kB
+dist/assets/index-DGgZ4ALP.js   162.68 kB │ gzip: 51.77 kB
+✓ built in 215ms
 ```
 
-**Nhận xét phạm vi sửa:** Toàn bộ 15 tệp thay đổi (không tính `submission.md`) chỉ nằm trong tài liệu quy ước/đặc tả/kế hoạch và phần Backend/Frontend cần thiết cho mục `4.1`, `4.2`, `4.3`. Không có tệp nào bị sửa ngoài phạm vi: `sample-agent.diff`, `booknest-library/database/init.sql` và `booknest-library/.env` giữ nguyên; không có `.env`, `node_modules/`, `backend/build/`, `backend/.gradle/` hay `frontend/dist/` được đưa vào Git.
+**Nhận xét phạm vi sửa:** Toàn bộ 24 tệp thay đổi chỉ nằm trong tài liệu quy ước/đặc tả/kế hoạch/phiếu nộp bài và phần Backend/Frontend cần thiết cho mục `4.1`, `4.2`, `4.3` (bao gồm bước tách module component Frontend & chuẩn hóa tương phản WCAG 2.1 AA, không chạm tới Backend). Không có tệp nào bị sửa ngoài phạm vi: `sample-agent.diff`, `booknest-library/database/init.sql` và `booknest-library/.env` giữ nguyên; không có `.env`, `node_modules/`, `backend/build/`, `backend/.gradle/` hay `frontend/dist/` được đưa vào Git.
