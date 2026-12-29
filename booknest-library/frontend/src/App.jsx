@@ -522,8 +522,8 @@ export default function App() {
                   value={returnCondition}
                   onChange={(e) => setReturnCondition(e.target.value)}
                 >
-                  <option value="GOOD">Bình thường (GOOD)</option>
-                  <option value="MINOR_DAMAGE">Hỏng nhẹ (MINOR_DAMAGE)</option>
+                  <option value="GOOD">Bình thường</option>
+                  <option value="MINOR_DAMAGE">Hỏng nhẹ</option>
                 </select>
               </label>
               <p className="muted modal-hint">
