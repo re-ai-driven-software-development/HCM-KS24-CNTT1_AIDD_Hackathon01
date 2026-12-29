@@ -4,14 +4,40 @@ Tài liệu này quy định các nguyên tắc bắt buộc và kiểm chứng 
 
 ## 1. Kiến trúc & Tech Stack
 
+### 1.1. Tech Stack & Ngôn ngữ
+
 - **Thư mục mã nguồn:** `booknest-library/`
-- **Backend:** Java 17, Spring Boot 3.3.5, Spring Web, Spring Data JPA, MySQL Connector/J, Gradle Wrapper (`./gradlew`). Chạy tại cổng `8080`.
+- **Backend (`booknest-library/backend/`):** Java 17, Spring Boot 3.3.5, Spring Web, Spring Data JPA, MySQL Connector/J, Gradle Wrapper (`./gradlew`). Chạy tại cổng `8080`.
 - **Database:** MySQL 8, cơ sở dữ liệu `booknest_db`, nạp mẫu bằng `booknest-library/database/init.sql`.
   - Cấu hình `spring.jpa.hibernate.ddl-auto=update` và `spring.jpa.open-in-view=false`.
-- **Frontend:** React 18.3, Vite 5.4. Chạy tại cổng `5173`, proxy `/api` sang `http://localhost:8080`.
+- **Frontend (`booknest-library/frontend/`):** React 18.3, Vite 5.4. Chạy tại cổng `5173`, proxy `/api` sang `http://localhost:8080`.
 - **Ngôn ngữ:**
   - Tài liệu dự án (`AGENTS.md`, `docs/*.md`, `submission.md`) và nhãn giao diện (UI) dùng **tiếng Việt**.
-  - Tên tệp mã nguồn, lớp, biến, hàm, đường dẫn API, JSON field, bảng và cột CSDL dùng **tiếng Anh** rõ nghĩa.
+  - Tên tệp mã nguồn, lớp, component, biến, hàm, đường dẫn API, JSON field, bảng và cột CSDL dùng **tiếng Anh** rõ nghĩa.
+
+### 1.2. Kiến trúc mã nguồn (Backend & Frontend)
+
+- **Backend (phân lớp chuẩn Spring Boot):**
+  `controller` → `service` → `repository` → `model` (+ `dto` / `exception`)
+  - `controller/`: tầng HTTP REST (`LoanController`, `ReportController`, `BookController`, `MemberController`, `HealthController`) — chỉ tiếp nhận request, gọi service và trả JSON phản hồi.
+  - `service/`: tầng nghiệp vụ (`LoanService`) — quản lý toàn bộ quy tắc nghiệp vụ, công thức tính phạt/điểm thưởng, báo cáo và giao dịch `@Transactional`.
+  - `repository/`: tầng truy cập dữ liệu Spring Data JPA (`BookRepository`, `MemberRepository`, `LoanRepository`, `RenewalHistoryRepository`).
+  - `model/`: thực thể JPA ánh xạ bảng MySQL (`Book`, `Member`, `Loan`, `LoanStatus`, `RenewalHistory`).
+  - `dto/` & `exception/`: đối tượng truyền dữ liệu (`CreateLoanRequest`, `MemberReportRow`, `ApiErrorResponse`) và xử lý ngoại lệ tập trung (`ApiException`, `GlobalExceptionHandler`).
+- **Frontend (modular React, tách nhỏ rõ trách nhiệm):**
+  `src/main.jsx` → `src/App.jsx` → `src/api/loansApi.js`, `src/utils/loanHelpers.js`, `src/components/*`
+  - `src/main.jsx`: điểm khởi tạo ứng dụng React và nạp `styles.css`.
+  - `src/App.jsx`: chỉ giữ state điều phối (dữ liệu, bộ lọc, tab, trạng thái đóng/mở modal, toast) và luồng gọi API.
+  - `src/api/loansApi.js`: HTTP client tập trung gọi REST API Backend.
+  - `src/utils/loanHelpers.js`: các hàm tiện ích (`formatDate`, `money`, `translateError`, `isIsoDate`) và hằng số (`INITIAL_FORM`, `STATUS_LABELS`, `ERROR_MESSAGES`).
+  - `src/components/`: các thành phần giao diện độc lập gồm `ToastBanner`, `CreateLoanForm`, `LoanTable`, `MemberReport`, `RenewLoanModal`, `ReturnLoanModal`, `RenewalHistoryModal`.
+
+### 1.3. Quy ước UI & Accessibility (WCAG 2.1 AA, kiểm chứng được, chống "AI slop")
+
+- Giữ bố cục tối giản, rõ ràng, tập trung vào nghiệp vụ thủ thư; không thêm badge trang trí, gradient, đổ bóng nặng hay widget/thẻ thống kê thừa ngoài yêu cầu nghiệp vụ.
+- Mọi cặp màu chữ thường/nền (kể cả trạng thái `:hover`) phải đạt tỷ lệ tương phản **>= 4.5:1** theo chuẩn WCAG 2.1 tiêu chí 1.4.3 (Level AA); viền control (`input`, `select`, `button`) rõ ràng.
+- Hỗ trợ điều hướng bàn phím đầy đủ với đường viền `:focus-visible` rõ nét trên toàn bộ button/tab/control và tôn trọng `prefers-reduced-motion: reduce`.
+- Mọi control nhập/chọn có `<label>` hoặc `aria-label` rõ nghĩa, thẻ bảng dữ liệu có `<th scope="col">`, thanh chuyển tab dùng `role="tablist"` / `role="tab"` / `role="tabpanel"`, và mọi modal có `role="dialog"`, `aria-modal="true"` cùng khả năng đóng bằng phím `Escape`.
 
 ## 2. Quy ước API & Xử lý lỗi
 

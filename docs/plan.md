@@ -1,6 +1,6 @@
 # Kế hoạch triển khai — BookNest Library (Hackathon 01 – Đề 04)
 
-Kế hoạch chia nhỏ theo từng bước độc lập, triển khai tuần tự từ `4.1` → `4.2` → `4.3` → phản biện `sample-agent.diff` (`4.4`) → reset `init.sql` gốc, kiểm thử toàn diện & bàn giao (`4.5`).
+Kế hoạch chia nhỏ theo từng bước độc lập, triển khai tuần tự từ `4.1` → `4.2` → `4.3` → phản biện `sample-agent.diff` (`4.4`) → reset `init.sql` gốc, kiểm thử toàn diện & bàn giao (`4.5`) → refactor kiến trúc Frontend modular & chuẩn hóa tương phản WCAG 2.1 AA.
 
 > Mốc gốc: commit `4d18f71` (starter-kit chưa sửa). Sau khi duyệt và commit Chặng 1 (tài liệu quy ước/đặc tả/kế hoạch), thực hiện ít nhất 3 commit theo tiến độ (`4.1`, `4.2`, `4.3` + commit bằng chứng bàn giao).
 
@@ -115,3 +115,29 @@ Kế hoạch chia nhỏ theo từng bước độc lập, triển khai tuần t�
      - Không có file nào sửa ngoài phạm vi (`sample-agent.diff`, `database/init.sql`, `.env` không nằm trong diff).
      - Không commit `.env`, `backend/build/`, `backend/.gradle/`, `frontend/node_modules/`, `frontend/dist/`.
      - `git status` sạch sau commit bàn giao cuối cùng (ví dụ `docs: record verification evidence and diff review in submission.md`).
+
+---
+
+## Bước 6 — Refactor kiến trúc Frontend modular & chuẩn hóa tương phản WCAG 2.1 AA
+
+- **Mục tiêu:** Tách `App.jsx` thành kiến trúc modular React rõ trách nhiệm theo mục `1.2` của `AGENTS.md` và chuẩn hóa độ tương phản/khả năng truy cập đạt chuẩn WCAG 2.1 Level AA theo mục `7` của `docs/spec.md`. **Tuyệt đối không chạm vào mã nguồn Backend**, không sửa `database/init.sql`, `sample-agent.diff`, `.env`, và giữ nguyên 100% hành vi nghiệp vụ đã kiểm chứng.
+- **File dự kiến tạo / sửa:**
+  - Tạo mới trong `booknest-library/frontend/src/`:
+    - `booknest-library/frontend/src/utils/loanHelpers.js` *(`formatDate`, `money`, `translateError`, `isIsoDate`, các hằng số)*
+    - `booknest-library/frontend/src/components/ToastBanner.jsx`
+    - `booknest-library/frontend/src/components/CreateLoanForm.jsx`
+    - `booknest-library/frontend/src/components/LoanTable.jsx`
+    - `booknest-library/frontend/src/components/MemberReport.jsx`
+    - `booknest-library/frontend/src/components/RenewLoanModal.jsx`
+    - `booknest-library/frontend/src/components/ReturnLoanModal.jsx`
+    - `booknest-library/frontend/src/components/RenewalHistoryModal.jsx`
+  - Chỉnh sửa trong `booknest-library/frontend/src/` *(giữ nguyên `src/main.jsx` và `src/api/loansApi.js`)*:
+    - `booknest-library/frontend/src/App.jsx` *(chỉ giữ state điều phối & gọi API)*
+    - `booknest-library/frontend/src/styles.css` *(nâng tương phản chữ/nền `>= 4.5:1`, viền control rõ, `:focus-visible`, `prefers-reduced-motion`)*
+  - Cập nhật tài liệu bàn giao sau khi refactor xong:
+    - `submission.md` *(cập nhật lại Mục 6 với output chạy thật mới nhất)*
+- **Cách kiểm chứng cụ thể:**
+  1. **Build Frontend:** chạy `npm run build` trong `booknest-library/frontend/` đảm bảo biên dịch sạch, không lỗi.
+  2. **Kiểm tra tương phản WCAG 2.1 AA:** xác nhận mọi cặp màu chữ thường/nền (kể cả trạng thái `:hover`) đạt tỷ lệ tương phản `>= 4.5:1`.
+  3. **Kiểm tra điều hướng bàn phím & ngữ nghĩa A11y:** kiểm tra điều hướng bằng phím `Tab` / `Shift+Tab` (hiển thị rõ `:focus-visible` trên mọi button, tab, input, select), thẻ bảng có `<th scope="col">`, các modal có `role="dialog"` + `aria-modal="true"` và đóng được bằng phím `Escape`, Console trình duyệt không có lỗi đỏ.
+  4. **Kiểm tra phạm vi & cập nhật bàn giao:** xác nhận `git diff booknest-library/backend/ booknest-library/database/init.sql sample-agent.diff` hoàn toàn trống; cập nhật lại **Mục 6 trong `submission.md`** (`git log --oneline`, `git diff --stat 4d18f71 HEAD`, `git status`, `npm run build` và nhận xét phạm vi sửa).

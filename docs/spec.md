@@ -233,3 +233,34 @@ int damageFee = (int) ((((long) bookPrice * 20L) / 100L) / 1000L * 1000L);
 - Không thêm xếp hạng (ranking), biểu đồ phức tạp hoặc sắp xếp tùy biến trong báo cáo thành viên (chỉ sắp xếp `memberId` tăng dần).
 - Không cộng `damageFee` vào `totalFine` của báo cáo theo thành viên.
 - Không cài thêm thư viện UI/CSS framework hay thư viện validation nặng khi Spring/React có sẵn đã đủ đáp ứng.
+
+---
+
+## 7. Thiết kế giao diện & Tiêu chuẩn WCAG 2.1 AA
+
+### 7.1. Bố cục giao diện & tương tác
+
+- **Cấu trúc 2 tab** (`role="tablist"` / `role="tab"` / `role="tabpanel"`):
+  1. **Quản lý phiếu mượn:** form đặt giữ sách (`CreateLoanForm`) và bảng danh sách phiếu mượn kèm bộ lọc kết hợp trạng thái, thành viên, tên sách (`LoanTable`, debounce `250ms` cho ô tìm từ khóa).
+  2. **Báo cáo theo thành viên:** bộ chọn khoảng ngày trả sách và bảng tổng hợp theo thành viên (`MemberReport`).
+- **Hệ thống modal & thông báo:** các thao tác **Gia hạn** (`RenewLoanModal`), **Trả sách** (`ReturnLoanModal`) và **Lịch sử** (`RenewalHistoryModal`) hiển thị qua hộp thoại giữa màn hình (`role="dialog"`, `aria-modal="true"`, đóng bằng nút `×`, click nền ngoài hoặc phím `Escape`), kết hợp thông báo nổi (`ToastBanner`).
+- **Định dạng ngày & kiểm tra trực tiếp (inline validation):** toàn bộ ngày hiển thị đồng bộ theo chuẩn `DD/MM/YYYY` trong khi payload/query API giữ chuẩn ISO `YYYY-MM-DD`; kiểm tra tức thời ngày hẹn lấy (`borrowDate >= TODAY`) và khoảng ngày báo cáo (đủ `from`/`to`, `from <= to`).
+
+### 7.2. Bảng thông số màu & chuẩn khả năng truy cập (WCAG 2.1 AA >= 4.5:1)
+
+Bảng màu tối giản, loại bỏ các cặp màu sát hoặc hụt ngưỡng `4.5:1` (như chữ phụ `#64748b` hay chữ nút hổ phách `#b45309` khi hover) để mọi văn bản thường đều đạt chuẩn WCAG 1.4.3 Level AA:
+
+| Thành phần UI | Màu chữ mới (thay đổi từ) | Màu nền (tĩnh / `:hover`) | Tương phản đạt được | Chuẩn WCAG 2.1 |
+| --- | --- | --- | --- | --- |
+| Văn bản chính (`body`, `.card`) | `#1e293b` *(giữ nguyên)* | `#f8fafc` / `#ffffff` | `13.98:1` / `14.63:1` | AA & AAA |
+| Văn bản phụ (`.meta`, `.muted`) | `#475569` *(nâng từ `#64748b`)* | `#f8fafc` / `#ffffff` | `7.24:1` / `7.58:1` | AA & AAA |
+| Tiêu đề & tab đang chọn (`h1`, `.tab-btn.active`) | `#0f766e` *(giữ nguyên)* | `#f8fafc` / `#ffffff` | `5.23:1` / `5.47:1` | AA (>= 4.5:1) |
+| Nút chính (`button`) | `#ffffff` *(giữ nguyên)* | `#0f766e` / `#0d625b` | `5.47:1` / `6.70:1` | AA (>= 4.5:1) |
+| Nút **Nhận sách** (`.btn-pickup`) | `#115e59` *(nâng từ `#0f766e`)* | `#f0fdfa` / `#ccfbf1` | `7.27:1` / `6.73:1` | AA (>= 4.5:1) |
+| Nút **Gia hạn** (`.btn-renew`) | `#1d4ed8` *(giữ nguyên)* | `#eff6ff` / `#dbeafe` | `6.16:1` / `5.49:1` | AA (>= 4.5:1) |
+| Nút **Trả sách** (`.btn-return`) & `.sub-note` | `#92400e` *(nâng từ `#b45309`)* | `#fffbeb` / `#fef3c7` (`#ffffff`) | `6.84:1` / `6.37:1` (`7.09:1`) | AA (>= 4.5:1) |
+| Nút **Tạo phiếu** (`.btn-create`) | `#9a3412` *(nâng từ `#c2410c`)* | `#fff7ed` / `#ffedd5` | `6.88:1` / `6.38:1` | AA (>= 4.5:1) |
+| Nút **Lịch sử** (`.btn-history`) | `#334155` *(giữ nguyên)* | `#f8fafc` / `#e2e8f0` | `9.90:1` / `8.40:1` | AA & AAA |
+| Thông báo lỗi (`.field-error`, `.banner.err`) | `#991b1b` *(nâng `.field-error` từ `#b91c1c`)* | `#ffffff` / `#fef2f2` | `8.31:1` / `7.60:1` | AA & AAA |
+
+- Nâng viền ô nhập/chọn từ `#cbd5e1` lên `#94a3b8` (hover `#64748b`), bổ sung đường viền `:focus-visible` rõ nét cho toàn bộ button/tab/control, gắn `<th scope="col">` cho mọi bảng dữ liệu, `aria-label` cho các bộ lọc, và tôn trọng `@media (prefers-reduced-motion: reduce)`.
